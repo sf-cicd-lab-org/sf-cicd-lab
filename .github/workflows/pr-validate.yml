@@ -1,0 +1,53 @@
+name: PR validate
+on:
+  pull_request:
+    branches: [integration, qa, uat, release, main]
+
+concurrency:
+  group: validate-${{ github.base_ref }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    # Map the target branch -> GitHub Environment (and therefore the org)
+    environment: ${{ fromJSON('{"integration":"integration","qa":"qa","uat":"uat","release":"staging","main":"production-validate"}')[github.base_ref] }}
+    env:
+      MIN_COVERAGE: 85   # Salesforce minimum is 75; the call agreed to aim higher
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/sf-setup
+        with:
+          auth-url: ${{ secrets.SF_AUTH_URL }}
+
+      - name: Static analysis (Code Analyzer / PMD)
+        run: |
+          sf code-analyzer run --workspace force-app --rule-selector Recommended \
+            --severity-threshold 2 --output-file code-analyzer.html
+
+      - name: Check-only deploy + run local tests against target org
+        run: |
+          sf project deploy validate --source-dir force-app --target-org target \
+            --test-level RunLocalTests --wait 30 --json > validate.json \
+            || { jq '.result.details.componentFailures, .result.details.runTestResult.failures, .message' validate.json; exit 1; }
+
+      - name: Enforce coverage gate
+        run: |
+          COV=$(jq '[.result.details.runTestResult.codeCoverage] | flatten
+                    | (map(.numLocations|tonumber)|add) as $t
+                    | (map(.numLocationsNotCovered|tonumber)|add) as $u
+                    | if ($t // 0) == 0 then 100 else ((($t-$u)*100/$t)|floor) end' validate.json)
+          echo "Coverage of deployed Apex: ${COV}% (min ${MIN_COVERAGE}%)"
+          echo "### Apex coverage: ${COV}%" >> "$GITHUB_STEP_SUMMARY"
+          [ "$COV" -ge "$MIN_COVERAGE" ]
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-${{ github.base_ref }}
+          path: |
+            code-analyzer.html
+            validate.json

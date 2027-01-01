@@ -1,0 +1,24 @@
+name: Deploy
+on:
+  push:
+    branches: [integration, qa, uat, release]
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ fromJSON('{"integration":"integration","qa":"qa","uat":"uat","release":"staging"}')[github.ref_name] }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/sf-setup
+        with:
+          auth-url: ${{ secrets.SF_AUTH_URL }}
+      - name: Deploy
+        run: |
+          sf project deploy start --source-dir force-app --target-org target \
+            --test-level RunLocalTests --wait 30
+      - name: Summary
+        run: echo "Deployed ${{ github.sha }} from ${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
