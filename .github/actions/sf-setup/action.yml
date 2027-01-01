@@ -1,0 +1,23 @@
+name: sf-setup
+description: Install Salesforce CLI + Code Analyzer and log in to the target org
+inputs:
+  auth-url:
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - shell: bash
+      run: |
+        npm install --global @salesforce/cli
+        sf plugins install code-analyzer
+        sf --version
+    - shell: bash
+      env:
+        SF_AUTH_URL: ${{ inputs.auth-url }}
+      run: |
+        echo "$SF_AUTH_URL" > ./authurl.txt
+        sf org login sfdx-url --sfdx-url-file ./authurl.txt --alias target
+        rm -f ./authurl.txt
