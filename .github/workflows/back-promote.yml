@@ -1,0 +1,27 @@
+name: Back-promote main
+on:
+  workflow_run:
+    workflows: ["Production release"]
+    types: [completed]
+
+jobs:
+  open-prs:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open back-promotion PRs
+        env:
+          # GITHUB_TOKEN-created PRs do NOT trigger other workflows (so no PR validation).
+          # Use a fine-grained PAT (contents + pull requests: write) stored as BACKPROMO_TOKEN to get validation on these PRs.
+          GH_TOKEN: ${{ secrets.BACKPROMO_TOKEN || github.token }}
+        run: |
+          for b in integration qa uat; do
+            gh pr create --base "$b" --head main \
+              --title "Back-promote main → $b" \
+              --body "Automated after production release ${{ github.event.workflow_run.head_sha }}." \
+              || echo "No PR needed for $b (no diff or PR already open)"
+          done
